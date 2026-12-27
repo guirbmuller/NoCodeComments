@@ -77,7 +77,12 @@ The Shell profile preserves the body of `<<EOF`, `<<'EOF'` and `<<"EOF"` through
 
 ## Python strings
 
-Raw, byte, Unicode and formatted string prefixes are scanned by preserving the prefix characters and then consuming the quoted literal. The scanner protects literal portions of f-strings but does not parse Python expressions embedded inside f-strings. Avoid using it on f-strings whose expression sections contain comment-like syntax or complex nested grammar.
+The Python scanner preserves quoted strings and f-strings, including raw prefixes, triple quotes,
+escaped braces, nested expressions and format specifications. It preserves comments inside
+replacement fields and supports the reuse of outer quotes permitted in Python 3.12 and later.
+Ordinary comments after the closing delimiter are still removed. This scanner does not validate
+Python syntax or select a Python version. An unclosed string or replacement field can preserve
+the rest of the file.
 
 ## PowerShell
 

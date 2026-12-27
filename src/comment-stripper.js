@@ -646,6 +646,64 @@ const pythonDirective = new RegExp('^\\s*(?:' + [
 
 // Returns the directives in a comment as written, without its other text. Tools allow
 // several in one comment, each after its own `#`, as in `# type: ignore[x]  # noqa: E501`.
+// Preserve an f-string as one unit. Python 3.12 lets replacement fields
+// reuse the outer quotes and contain comments up to the next line break.
+function fStringOpening(source, start) {
+  if (!/[fr]/i.test(source[start]) || isIdentifierChar(source[start - 1])) return null;
+  const prefix = /^(?:fr?|rf)(['"])/i.exec(source.slice(start, start + 3));
+  if (!prefix) return null;
+  const quote = prefix[1];
+  const pos = start + prefix[0].length - 1;
+  const delimiter = source.startsWith(quote.repeat(3), pos) ? quote.repeat(3) : quote;
+  return { delimiter, end: pos + delimiter.length };
+}
+
+function consumeFString(source, opening) {
+  const stack = [opening];
+  let i = opening.end;
+  while (stack.length && i < source.length) {
+    const frame = stack.at(-1);
+    const ch = source[i];
+    if (frame.delimiter) {
+      if (source.startsWith(frame.delimiter, i)) {
+        i += frame.delimiter.length;
+        stack.pop();
+      } else if (source.startsWith('{{', i) || source.startsWith('}}', i)) {
+        i += 2;
+      } else if (ch === '\\' && !'{}'.includes(source[i + 1])) {
+        i += 2;
+      } else {
+        if (ch === '{') stack.push({ depth: 0 });
+        i++;
+      }
+      continue;
+    }
+    if (frame.format) {
+      if (ch === '{') stack.push({ depth: 0 });
+      if (ch === '}') stack.pop();
+      i++;
+      continue;
+    }
+    const nested = fStringOpening(source, i);
+    if (nested) {
+      stack.push(nested);
+      i = nested.end;
+    } else if (ch === '#') {
+      i = lineEnd(source, i);
+    } else if (ch === '"' || ch === "'") {
+      const triple = ch.repeat(3);
+      i = consumeString(source, i, source.startsWith(triple, i) ? triple : ch);
+    } else {
+      if ('([{'.includes(ch)) frame.depth++;
+      else if (ch === '}' && !frame.depth) stack.pop();
+      else if (')]}'.includes(ch) && frame.depth) frame.depth--;
+      else if (ch === ':' && !frame.depth) frame.format = true;
+      i++;
+    }
+  }
+  return Math.min(i, source.length);
+}
+
 function pythonDirectives(comment) {
   let kept = '';
   let keptEnd = 0;
@@ -1697,6 +1755,15 @@ export function stripComments(code,language='generic'){
       output.push(code.slice(i, end));
       i = end;
       continue;
+    }
+    if (profile === profiles.python) {
+      const opening = fStringOpening(code, i);
+      if (opening) {
+        const end = consumeFString(code, opening);
+        output.push(code.slice(i, end));
+        i = end;
+        continue;
+      }
     }
     const triple=tripleStrings.find(d=>code.startsWith(d,i));
     if (triple) {
